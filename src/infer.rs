@@ -1,5 +1,4 @@
-use crate::autograd::vmul;
-use crate::model::{softmax, Gpt};
+use crate::model::Gpt;
 use crate::rng::Rng;
 use crate::tokenizer::Tokenizer;
 
@@ -21,10 +20,15 @@ pub fn generate(
 
         for pos_id in 0..block_size {
             let logits = model.forward(token_id, pos_id, &mut keys, &mut vals);
-
-            let scaled: Vec<_> = logits.iter().map(|l| vmul(l, 1.0 / temperature)).collect();
-            let probs = softmax(&scaled);
-            let weights: Vec<f64> = probs.iter().map(|p| p.data()).collect();
+            
+            // Temperature scaling
+            // logits is [Vocab] Tensor.
+            // scaled = logits * (1.0 / temp)
+            let scaled = logits.mul_scalar(1.0 / temperature as f32);
+            let probs = scaled.softmax();
+            
+            // Extract data to host
+            let weights: Vec<f64> = probs.data().iter().map(|&x| x as f64).collect();
 
             token_id = rng.weighted_choice(&weights);
             if token_id == tokenizer.bos() {

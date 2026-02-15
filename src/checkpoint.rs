@@ -25,11 +25,11 @@ pub struct Checkpoint {
     pub vocab_size: usize,
 
     // ── Model parameters ──
-    pub params: Vec<f64>,
+    pub params: Vec<f32>,
 
     // ── Optimizer state ──
-    pub adam_m: Vec<f64>,
-    pub adam_v: Vec<f64>,
+    pub adam_m: Vec<f32>,
+    pub adam_v: Vec<f32>,
     pub lr: f64,
     pub beta1: f64,
     pub beta2: f64,
@@ -41,15 +41,11 @@ pub struct Checkpoint {
 
 impl Checkpoint {
     /// Save checkpoint to a binary file.
-    ///
-    /// Format: MAGIC(8) | VERSION(4) | metadata fields | param_count(8) |
-    ///         params(f64×N) | adam_m(f64×N) | adam_v(f64×N)
     pub fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
 
-        // Write to a temp file, then rename for atomicity
         let tmp_path = path.with_extension("tmp");
         let file = fs::File::create(&tmp_path)?;
         let mut w = BufWriter::new(file);
@@ -74,17 +70,16 @@ impl Checkpoint {
         write_f64(&mut w, self.best_val_loss)?;
         write_u64(&mut w, self.patience_counter as u64)?;
 
-        // Parameters and optimizer buffers
+        // Parameters
         let n = self.params.len();
         write_u64(&mut w, n as u64)?;
-        write_f64_vec(&mut w, &self.params)?;
-        write_f64_vec(&mut w, &self.adam_m)?;
-        write_f64_vec(&mut w, &self.adam_v)?;
+        write_f32_vec(&mut w, &self.params)?;
+        write_f32_vec(&mut w, &self.adam_m)?;
+        write_f32_vec(&mut w, &self.adam_v)?;
 
         w.flush()?;
         drop(w);
 
-        // Atomic rename
         fs::rename(&tmp_path, path)?;
         Ok(())
     }
@@ -105,13 +100,14 @@ impl Checkpoint {
         }
         let version = read_u32(&mut r)?;
         if version != VERSION {
+             // For Phase 1 we could handle legacy f64 checkouts by reading as f64 and casting?
+             // But simpler to just fail since dev environment.
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("Unsupported checkpoint version: {version} (expected {VERSION})"),
             ));
         }
 
-        // Metadata
         let step = read_u64(&mut r)? as usize;
         let total_steps = read_u64(&mut r)? as usize;
         let seed = read_u64(&mut r)?;
@@ -127,11 +123,10 @@ impl Checkpoint {
         let best_val_loss = read_f64(&mut r)?;
         let patience_counter = read_u64(&mut r)? as usize;
 
-        // Parameters and optimizer buffers
         let n = read_u64(&mut r)? as usize;
-        let params = read_f64_vec(&mut r, n)?;
-        let adam_m = read_f64_vec(&mut r, n)?;
-        let adam_v = read_f64_vec(&mut r, n)?;
+        let params = read_f32_vec(&mut r, n)?;
+        let adam_m = read_f32_vec(&mut r, n)?;
+        let adam_v = read_f32_vec(&mut r, n)?;
 
         Ok(Self {
             step,
@@ -153,8 +148,8 @@ impl Checkpoint {
             patience_counter,
         })
     }
-
-    /// Pretty-print checkpoint metadata (for the `inspect` command).
+    
+     /// Pretty-print checkpoint metadata (for the `inspect` command).
     pub fn describe(&self) {
         println!("── microgpt checkpoint ──");
         println!("  step:           {} / {}", self.step, self.total_steps);
@@ -170,21 +165,6 @@ impl Checkpoint {
         println!("  beta1/beta2:    {} / {}", self.beta1, self.beta2);
         println!("  best_val_loss:  {:.4}", self.best_val_loss);
         println!("  patience_ctr:   {}", self.patience_counter);
-
-        // Quick param stats
-        let mean: f64 = self.params.iter().sum::<f64>() / self.params.len() as f64;
-        let var: f64 =
-            self.params.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / self.params.len() as f64;
-        let min = self.params.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max = self
-            .params
-            .iter()
-            .cloned()
-            .fold(f64::NEG_INFINITY, f64::max);
-        println!(
-            "  param stats:    mean={mean:.6}, std={:.6}, min={min:.6}, max={max:.6}",
-            var.sqrt()
-        );
     }
 }
 
@@ -192,16 +172,13 @@ impl Checkpoint {
 // Checkpoint management: rotation and cleanup
 // ---------------------------------------------------------------------------
 
-/// Build the checkpoint path for a given step inside `run_dir`.
 pub fn checkpoint_path(run_dir: &str, step: usize) -> PathBuf {
     Path::new(run_dir).join(format!("ckpt_step_{step:06}.bin"))
 }
 
-/// Remove old checkpoints, keeping only the latest `keep` files.
-/// Always preserves `best.bin` if present.
 pub fn rotate_checkpoints(run_dir: &str, keep: usize) {
     if keep == 0 {
-        return; // keep all
+        return;
     }
     let dir = Path::new(run_dir);
     let Ok(entries) = fs::read_dir(dir) else {
@@ -219,7 +196,7 @@ pub fn rotate_checkpoints(run_dir: &str, keep: usize) {
         })
         .collect();
 
-    ckpts.sort(); // lexicographic = chronological due to zero-padded names
+    ckpts.sort();
 
     while ckpts.len() > keep {
         if let Some(oldest) = ckpts.first() {
@@ -229,7 +206,6 @@ pub fn rotate_checkpoints(run_dir: &str, keep: usize) {
     }
 }
 
-/// Save a "best" checkpoint (symlink or copy).
 pub fn save_best(run_dir: &str, step: usize) {
     let src = checkpoint_path(run_dir, step);
     let dst = Path::new(run_dir).join("best.bin");
@@ -248,7 +224,7 @@ fn write_f64(w: &mut impl Write, val: f64) -> io::Result<()> {
     w.write_all(&val.to_le_bytes())
 }
 
-fn write_f64_vec(w: &mut impl Write, data: &[f64]) -> io::Result<()> {
+fn write_f32_vec(w: &mut impl Write, data: &[f32]) -> io::Result<()> {
     for &val in data {
         w.write_all(&val.to_le_bytes())?;
     }
@@ -273,10 +249,16 @@ fn read_f64(r: &mut impl Read) -> io::Result<f64> {
     Ok(f64::from_le_bytes(buf))
 }
 
-fn read_f64_vec(r: &mut impl Read, n: usize) -> io::Result<Vec<f64>> {
+fn read_f32(r: &mut impl Read) -> io::Result<f32> {
+    let mut buf = [0u8; 4];
+    r.read_exact(&mut buf)?;
+    Ok(f32::from_le_bytes(buf))
+}
+
+fn read_f32_vec(r: &mut impl Read, n: usize) -> io::Result<Vec<f32>> {
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
-        out.push(read_f64(r)?);
+        out.push(read_f32(r)?);
     }
     Ok(out)
 }

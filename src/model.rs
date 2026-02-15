@@ -1,63 +1,17 @@
-use crate::autograd::{vadd, vmul, Value};
+use crate::tensor::Tensor;
 use crate::rng::Rng;
-
-/// A 2D weight matrix: rows × cols of autograd Values.
-pub type Matrix = Vec<Vec<Value>>;
-
-/// KV cache: `[layer][time_step][embedding_dim]`
-pub type KvCache = Vec<Vec<Vec<Value>>>;
-
-// ---------------------------------------------------------------------------
-// Neural-net primitives
-// ---------------------------------------------------------------------------
-
-/// Matrix-vector multiply: `w[nout × nin] @ x[nin] -> out[nout]`
-pub fn linear(x: &[Value], w: &Matrix) -> Vec<Value> {
-    w.iter()
-        .map(|row| {
-            let mut acc = Value::new(0.0);
-            for (wi, xi) in row.iter().zip(x.iter()) {
-                acc = &acc + &(wi * xi);
-            }
-            acc
-        })
-        .collect()
-}
-
-/// Convert raw logits to a probability distribution.
-pub fn softmax(logits: &[Value]) -> Vec<Value> {
-    let max_val = logits
-        .iter()
-        .map(|v| v.data())
-        .fold(f64::NEG_INFINITY, f64::max);
-    let exps: Vec<Value> = logits
-        .iter()
-        .map(|v| (v - &Value::new(max_val)).exp())
-        .collect();
-    let total = exps.iter().fold(Value::new(0.0), |acc, e| &acc + e);
-    exps.iter().map(|e| e / &total).collect()
-}
-
-/// Root Mean Square Normalization — stabilizes activations.
-pub fn rmsnorm(x: &[Value]) -> Vec<Value> {
-    let n = x.len() as f64;
-    let ms = x.iter().fold(Value::new(0.0), |acc, xi| &acc + &(xi * xi));
-    let ms = vmul(&ms, 1.0 / n);
-    let scale = vadd(&ms, 1e-5).powf(-0.5);
-    x.iter().map(|xi| xi * &scale).collect()
-}
 
 // ---------------------------------------------------------------------------
 // Per-layer weights
 // ---------------------------------------------------------------------------
 
 pub struct LayerWeights {
-    pub attn_wq: Matrix,
-    pub attn_wk: Matrix,
-    pub attn_wv: Matrix,
-    pub attn_wo: Matrix,
-    pub mlp_fc1: Matrix,
-    pub mlp_fc2: Matrix,
+    pub attn_wq: Tensor,
+    pub attn_wk: Tensor,
+    pub attn_wv: Tensor,
+    pub attn_wo: Tensor,
+    pub mlp_fc1: Tensor,
+    pub mlp_fc2: Tensor,
 }
 
 // ---------------------------------------------------------------------------
@@ -65,9 +19,9 @@ pub struct LayerWeights {
 // ---------------------------------------------------------------------------
 
 pub struct Gpt {
-    pub wte: Matrix,
-    pub wpe: Matrix,
-    pub lm_head: Matrix,
+    pub wte: Tensor,
+    pub wpe: Tensor,
+    pub lm_head: Tensor,
     pub layers: Vec<LayerWeights>,
     pub n_head: usize,
     pub head_dim: usize,
@@ -86,28 +40,26 @@ impl Gpt {
     ) -> Self {
         let head_dim = n_embd / n_head;
 
-        let mat = |nout: usize, nin: usize| -> Matrix {
-            (0..nout)
-                .map(|_| {
-                    (0..nin)
-                        .map(|_| Value::new(rng.gauss(0.0, init_std)))
-                        .collect()
-                })
-                .collect()
+        let make_tensor = |rows: usize, cols: usize, rng: &mut Rng| -> Tensor {
+             let data: Vec<f32> = (0..rows * cols)
+                .map(|_| rng.gauss(0.0, init_std) as f32)
+                .collect();
+             Tensor::new(data, vec![rows, cols]).requires_grad(true)
         };
 
-        let wte = mat(vocab_size, n_embd);
-        let wpe = mat(block_size, n_embd);
-        let lm_head = mat(vocab_size, n_embd);
+        let wte = make_tensor(vocab_size, n_embd, rng);
+        let wpe = make_tensor(block_size, n_embd, rng);
+        let lm_head = make_tensor(vocab_size, n_embd, rng);
 
         let layers = (0..n_layer)
             .map(|_| LayerWeights {
-                attn_wq: mat(n_embd, n_embd),
-                attn_wk: mat(n_embd, n_embd),
-                attn_wv: mat(n_embd, n_embd),
-                attn_wo: mat(n_embd, n_embd),
-                mlp_fc1: mat(4 * n_embd, n_embd),
-                mlp_fc2: mat(n_embd, 4 * n_embd),
+                attn_wq: make_tensor(n_embd, n_embd, rng),
+                attn_wk: make_tensor(n_embd, n_embd, rng),
+                attn_wv: make_tensor(n_embd, n_embd, rng),
+                attn_wo: make_tensor(n_embd, n_embd, rng),
+                // Weight shapes (n_in, n_out)
+                mlp_fc1: make_tensor(n_embd, 4 * n_embd, rng), 
+                mlp_fc2: make_tensor(4 * n_embd, n_embd, rng),
             })
             .collect();
 
@@ -121,134 +73,193 @@ impl Gpt {
         }
     }
 
-    /// Collect all parameters into a flat list (consistent ordering).
-    pub fn params(&self) -> Vec<Value> {
+    /// Collect all parameters into a flat list.
+    pub fn params(&self) -> Vec<Tensor> {
         let mut out = Vec::new();
-        let push_mat = |mat: &Matrix, out: &mut Vec<Value>| {
-            for row in mat {
-                for p in row {
-                    out.push(p.clone());
-                }
-            }
-        };
-        push_mat(&self.wte, &mut out);
-        push_mat(&self.wpe, &mut out);
-        push_mat(&self.lm_head, &mut out);
+        out.push(self.wte.clone());
+        out.push(self.wpe.clone());
+        out.push(self.lm_head.clone());
         for layer in &self.layers {
-            push_mat(&layer.attn_wq, &mut out);
-            push_mat(&layer.attn_wk, &mut out);
-            push_mat(&layer.attn_wv, &mut out);
-            push_mat(&layer.attn_wo, &mut out);
-            push_mat(&layer.mlp_fc1, &mut out);
-            push_mat(&layer.mlp_fc2, &mut out);
+            out.push(layer.attn_wq.clone());
+            out.push(layer.attn_wk.clone());
+            out.push(layer.attn_wv.clone());
+            out.push(layer.attn_wo.clone());
+            out.push(layer.mlp_fc1.clone());
+            out.push(layer.mlp_fc2.clone());
         }
         out
     }
 
-    /// Dump parameter values as f64 (for saving checkpoints).
-    pub fn dump_params(&self) -> Vec<f64> {
-        self.params().iter().map(|p| p.data()).collect()
+    /// Dump parameter values as f32 (for saving checkpoints).
+    pub fn dump_params(&self) -> Vec<f32> {
+        self.params().iter().flat_map(|p| p.data().iter().cloned().collect::<Vec<f32>>()).collect()
     }
 
-    /// Load parameter values from a flat f64 array (from a checkpoint).
-    /// Panics if the array length doesn't match the model.
-    pub fn load_params(&self, data: &[f64]) {
-        let params = self.params();
-        assert_eq!(
-            params.len(),
-            data.len(),
-            "Checkpoint has {} params but model expects {}",
-            data.len(),
-            params.len()
-        );
-        for (p, &val) in params.iter().zip(data.iter()) {
-            p.set_data(val);
+    /// Load parameter values from a flat f32 array.
+    pub fn load_params(&self, data: &[f32]) {
+        let mut offset = 0;
+        for p in self.params() {
+            let mut p_data = p.inner.borrow_mut();
+            let len = p_data.data.len();
+            assert!(offset + len <= data.len(), "Not enough data in checkpoint");
+            
+            for (i, &val) in p_data.data.iter_mut().zip(data[offset..offset+len].iter()) {
+                *i = val;
+            }
+            offset += len;
         }
+        assert_eq!(offset, data.len(), "Data length mismatch");
     }
 
-    /// Create a fresh KV cache (empty at each layer).
-    pub fn empty_kv_cache(&self) -> (KvCache, KvCache) {
-        let k: KvCache = (0..self.layers.len()).map(|_| Vec::new()).collect();
-        let v: KvCache = (0..self.layers.len()).map(|_| Vec::new()).collect();
+    pub fn empty_kv_cache(&self) -> (Vec<Option<Tensor>>, Vec<Option<Tensor>>) {
+        let k = (0..self.layers.len()).map(|_| None).collect();
+        let v = (0..self.layers.len()).map(|_| None).collect();
         (k, v)
     }
 
-    /// Forward pass: single token at a position -> logits over vocab.
+    /// Forward pass
     pub fn forward(
         &self,
         token_id: usize,
         pos_id: usize,
-        keys: &mut KvCache,
-        values: &mut KvCache,
-    ) -> Vec<Value> {
-        let tok_emb = &self.wte[token_id];
-        let pos_emb = &self.wpe[pos_id];
-        let mut x: Vec<Value> = tok_emb
-            .iter()
-            .zip(pos_emb.iter())
-            .map(|(t, p)| t + p)
-            .collect();
-        x = rmsnorm(&x);
+        keys: &mut [Option<Tensor>], 
+        values: &mut [Option<Tensor>],
+    ) -> Tensor {
+        // Embeddings
+        let tok_emb = self.wte.select_row(token_id); // [n_embd]
+        let pos_emb = self.wpe.select_row(pos_id);   // [n_embd]
+        let mut x = tok_emb.add(&pos_emb);
+        
+        // Linear helper: reshape 1D->2D, matmul, reshape 2D->1D
+        let linear = |input: &Tensor, w: &Tensor| -> Tensor {
+            let n_in = input.shape()[0];
+            let n_out = w.shape()[1];
+            // x: [In]. w: [In, Out].
+            let input_2d = input.reshape(vec![1, n_in]);
+            let out_2d = input_2d.matmul(w);
+            out_2d.reshape(vec![n_out])
+        };
 
         for (li, layer) in self.layers.iter().enumerate() {
             // ── Multi-head attention ──
             let x_residual = x.clone();
-            x = rmsnorm(&x);
-            let q = linear(&x, &layer.attn_wq);
-            let k = linear(&x, &layer.attn_wk);
-            let v = linear(&x, &layer.attn_wv);
-            keys[li].push(k);
-            values[li].push(v);
-
-            let mut x_attn: Vec<Value> = Vec::with_capacity(self.n_head * self.head_dim);
-            let scale = (self.head_dim as f64).sqrt();
-
+            
+            x = x.rmsnorm();
+            
+            let q = linear(&x, &layer.attn_wq); // [n_embd]
+            let k_new = linear(&x, &layer.attn_wk); // [n_embd]
+            let v_new = linear(&x, &layer.attn_wv); // [n_embd]
+            
+            // Reshape k, v to [1, n_embd] for concat
+            let k_row = k_new.reshape(vec![1, self.n_head * self.head_dim]);
+            let v_row = v_new.reshape(vec![1, self.n_head * self.head_dim]);
+            
+            // Update KV cache
+            let k_cache = match &keys[li] {
+                Some(prev) => Tensor::cat(&[prev, &k_row]),
+                None => k_row.clone(),
+            };
+            let v_cache = match &values[li] {
+                Some(prev) => Tensor::cat(&[prev, &v_row]),
+                None => v_row.clone(),
+            };
+            
+            keys[li] = Some(k_cache.clone());
+            values[li] = Some(v_cache.clone());
+            
+            // Attention implementation
+            let scale_inv = 1.0 / (self.head_dim as f32).sqrt();
+            let mut head_outputs = Vec::new();
+            
             for h in 0..self.n_head {
-                let hs = h * self.head_dim;
-                let q_h = &q[hs..hs + self.head_dim];
-                let num_cached = keys[li].len();
-
-                let attn_logits: Vec<Value> = (0..num_cached)
-                    .map(|t| {
-                        let mut dot = Value::new(0.0);
-                        for j in 0..self.head_dim {
-                            dot = &dot + &(&q_h[j] * &keys[li][t][hs + j]);
-                        }
-                        vmul(&dot, 1.0 / scale)
-                    })
-                    .collect();
-
-                let attn_weights = softmax(&attn_logits);
-
-                for j in 0..self.head_dim {
-                    let mut out = Value::new(0.0);
-                    for t in 0..num_cached {
-                        out = &out + &(&attn_weights[t] * &values[li][t][hs + j]);
-                    }
-                    x_attn.push(out);
+                // Get q_h: [D]
+                // We reshape q to [H, D] then select row h
+                let q_mat = q.reshape(vec![self.n_head, self.head_dim]);
+                let q_h = q_mat.select_row(h);
+                
+                // Get k_cache columns for head h: [T, D]
+                // k_cache is [T, C]. C = H * D.
+                // We need to slice columns h*D..(h+1)*D.
+                // We lack slice_col.
+                // Workaround: 
+                // For each t, k_cache[t] -> reshape [H, D] -> select_row h -> vec of D-vecs -> cat -> [T, D].
+                
+                let timesteps = k_cache.shape()[0];
+                
+                // Calculate scores: (Q_h . K_t_h) * scale
+                let mut scores = Vec::new();
+                for t in 0..timesteps {
+                    // Extract k_t_h from k_cache (row t)
+                    // k_cache row t is [C]. Reshape [H, D]. select row h.
+                     let k_t = k_cache.select_row(t); // [C]
+                     let k_t_mat = k_t.reshape(vec![self.n_head, self.head_dim]);
+                     let k_t_h = k_t_mat.select_row(h); // [D]
+                     
+                     // Dot product
+                     let dot = q_h.reshape(vec![1, self.head_dim])
+                                  .matmul(&k_t_h.reshape(vec![self.head_dim, 1]))
+                                  .reshape(vec![1]); // Scalar tensor
+                     scores.push(dot);
                 }
+                
+                let scores_refs: Vec<&Tensor> = scores.iter().collect();
+                let scores_tensor = Tensor::cat(&scores_refs); // [T]
+                let weights = scores_tensor.mul_scalar(scale_inv).softmax(); // [T]
+                
+                // Weighted sum of V: weights [T] @ V_h [T, D] -> [1, D] -> [D]
+                // Construct V_h [T, D] similarly
+                let mut v_h_rows = Vec::new();
+                for t in 0..timesteps {
+                    let v_t = v_cache.select_row(t);
+                    let v_t_h = v_t.reshape(vec![self.n_head, self.head_dim]).select_row(h);
+                    v_h_rows.push(v_t_h);
+                }
+                let v_h_refs: Vec<&Tensor> = v_h_rows.iter().collect();
+                let _v_h = Tensor::cat(&v_h_refs); // [T * D] flat or [T, D] depending on cat behavior
+                // But `cat` concatenates dims[0]. Assuming `select_row` returns 1D [D]. 
+                // cat of 1D tensors [D] -> [T * D] 1D tensor?
+                // `cat` implementation: output dim 0 = sum(dims[0]). Other dims match.
+                // `select_row` returns [D]. (1D). 
+                // cat returns [T*D].
+                // This is not [T, D].
+                // We need to reshape each row to [1, D] before cat to get [T, D].
+                
+                // Fix for score calc above too?
+                // scores elements are [1]. cat -> [T]. Correct.
+                
+                // Fix for V_h:
+                // each `v_t_h` is [D]. reshape [1, D].
+                let v_h_rows_2d: Vec<Tensor> = v_h_rows.iter().map(|t| t.reshape(vec![1, self.head_dim])).collect();
+                let v_h_rows_2d_refs: Vec<&Tensor> = v_h_rows_2d.iter().collect();
+                let v_h_matrix = Tensor::cat(&v_h_rows_2d_refs); // [T, D]
+                
+                // Weighted sum
+                // weights [T]. reshape [1, T].
+                // weights [1, T] @ v_h_matrix [T, D] -> [1, D] -> [D]
+                let attn_out_h = weights.reshape(vec![1, timesteps])
+                                        .matmul(&v_h_matrix)
+                                        .reshape(vec![self.head_dim]);
+                head_outputs.push(attn_out_h);
             }
-
-            x = linear(&x_attn, &layer.attn_wo);
-            x = x
-                .iter()
-                .zip(x_residual.iter())
-                .map(|(a, b)| a + b)
-                .collect();
+            
+            // Concat heads back to [C]
+            let head_outputs_refs: Vec<&Tensor> = head_outputs.iter().collect();
+            // Each head output is [D]. cat -> [H*D] -> [C].
+            let x_attn = Tensor::cat(&head_outputs_refs);
+            
+            // Projection
+            let x_proj = linear(&x_attn, &layer.attn_wo);
+            x = x_proj.add(&x_residual);
 
             // ── MLP block ──
             let x_residual = x.clone();
-            x = rmsnorm(&x);
+            x = x.rmsnorm();
             x = linear(&x, &layer.mlp_fc1);
-            x = x.iter().map(|xi| xi.relu()).collect();
+            x = x.relu();
             x = linear(&x, &layer.mlp_fc2);
-            x = x
-                .iter()
-                .zip(x_residual.iter())
-                .map(|(a, b)| a + b)
-                .collect();
+            x = x.add(&x_residual);
         }
 
-        linear(&x, &self.lm_head)
+        linear(&x.rmsnorm(), &self.lm_head)
     }
 }

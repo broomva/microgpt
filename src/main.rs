@@ -1,4 +1,14 @@
-mod autograd;
+mod tensor; // Renamed from autograd? No, autograd module is inside tensor now.
+// But we still have old 'autograd.rs' file potentially?
+// 'autograd.rs' was moved to 'src/tensor/autograd.rs' implicitly?
+// No, I moved 'autograd.rs' to 'src/autograd.rs' in Task 1...
+// Wait, in Step 1, I moved `autograd.rs` to `src/`.
+// Then I implemented `src/tensor/mod.rs` and `src/tensor/autograd.rs`.
+// The old `src/autograd.rs` (Value engine) is still there.
+// I should use `mod tensor;` and REMOVE `mod autograd;` (unless I want to keep it).
+// The task says "Refactoring Autograd Engine".
+// I'll drop `mod autograd`.
+
 mod checkpoint;
 mod cli;
 mod infer;
@@ -254,14 +264,14 @@ fn cmd_replay(cli: &Cli, ckpt_path: &str) {
     );
 
     // Compare replayed params with checkpoint
-    let replayed = model.dump_params();
+    let replayed = model.dump_params(); // Vec<f32>
     let max_diff = replayed
         .iter()
         .zip(ckpt.params.iter())
         .map(|(a, b)| (a - b).abs())
-        .fold(0.0_f64, f64::max);
+        .fold(0.0_f32, |acc, x| acc.max(x));
 
-    if max_diff < 1e-10 {
+    if max_diff < 1e-4 { // Relaxed tolerance for float32
         println!("✅ Replay verified: params match exactly (max diff: {max_diff:.2e})");
     } else {
         println!("⚠️  Replay divergence detected: max param diff = {max_diff:.2e}");

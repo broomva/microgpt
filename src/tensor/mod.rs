@@ -16,6 +16,7 @@ pub struct Tensor {
 pub(crate) struct TensorInner {
     pub data: Vec<f32>,
     pub shape: Vec<usize>,
+    #[allow(dead_code)]
     pub strides: Vec<usize>,
     pub grad: Option<Vec<f32>>,
     pub requires_grad: bool,
@@ -86,15 +87,15 @@ impl Tensor {
         }
     }
 
-    pub fn data(&self) -> std::cell::Ref<Vec<f32>> {
+    pub fn data(&self) -> std::cell::Ref<'_, Vec<f32>> {
         std::cell::Ref::map(self.inner.borrow(), |i| &i.data)
     }
 
-    pub fn grad(&self) -> std::cell::Ref<Vec<f32>> {
+    pub fn grad(&self) -> std::cell::Ref<'_, Vec<f32>> {
         std::cell::Ref::map(self.inner.borrow(), |i| i.grad.as_ref().unwrap())
     }
     
-    pub fn grad_mut(&self) -> std::cell::RefMut<Vec<f32>> {
+    pub fn grad_mut(&self) -> std::cell::RefMut<'_, Vec<f32>> {
         std::cell::RefMut::map(self.inner.borrow_mut(), |i| i.grad.as_mut().unwrap())
     }
 
