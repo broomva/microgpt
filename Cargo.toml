@@ -1,0 +1,9 @@
+[package]
+name = "microgpt"
+version = "0.3.0"
+edition = "2021"
+description = "The most atomic way to train and inference a GPT in Rust. Ported from @karpathy's microgpt."
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+ctrlc = "3"
