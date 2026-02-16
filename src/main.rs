@@ -1,13 +1,13 @@
 mod tensor; // Renamed from autograd? No, autograd module is inside tensor now.
-// But we still have old 'autograd.rs' file potentially?
-// 'autograd.rs' was moved to 'src/tensor/autograd.rs' implicitly?
-// No, I moved 'autograd.rs' to 'src/autograd.rs' in Task 1...
-// Wait, in Step 1, I moved `autograd.rs` to `src/`.
-// Then I implemented `src/tensor/mod.rs` and `src/tensor/autograd.rs`.
-// The old `src/autograd.rs` (Value engine) is still there.
-// I should use `mod tensor;` and REMOVE `mod autograd;` (unless I want to keep it).
-// The task says "Refactoring Autograd Engine".
-// I'll drop `mod autograd`.
+            // But we still have old 'autograd.rs' file potentially?
+            // 'autograd.rs' was moved to 'src/tensor/autograd.rs' implicitly?
+            // No, I moved 'autograd.rs' to 'src/autograd.rs' in Task 1...
+            // Wait, in Step 1, I moved `autograd.rs` to `src/`.
+            // Then I implemented `src/tensor/mod.rs` and `src/tensor/autograd.rs`.
+            // The old `src/autograd.rs` (Value engine) is still there.
+            // I should use `mod tensor;` and REMOVE `mod autograd;` (unless I want to keep it).
+            // The task says "Refactoring Autograd Engine".
+            // I'll drop `mod autograd`.
 
 mod checkpoint;
 mod cli;
@@ -70,9 +70,8 @@ fn cmd_train(cli: &Cli) {
         cli.init_std,
         &mut rng,
     );
-    println!("num params: {}", model.params().len());
-
-    let optimizer = train::Adam::new(model.params().len(), cli);
+    println!("num params: {}", model.num_params());
+    let optimizer = train::Adam::new(model.num_params(), cli);
 
     train::train(
         &model,
@@ -248,7 +247,7 @@ fn cmd_replay(cli: &Cli, ckpt_path: &str) {
     replay_cli.block_size = ckpt.block_size;
     replay_cli.checkpoint_every = 0; // don't save intermediate checkpoints during replay
 
-    let optimizer = train::Adam::new(model.params().len(), &replay_cli);
+    let optimizer = train::Adam::new(model.num_params(), &replay_cli);
 
     train::train(
         &model,
@@ -271,7 +270,8 @@ fn cmd_replay(cli: &Cli, ckpt_path: &str) {
         .map(|(a, b)| (a - b).abs())
         .fold(0.0_f32, |acc, x| acc.max(x));
 
-    if max_diff < 1e-4 { // Relaxed tolerance for float32
+    if max_diff < 1e-4 {
+        // Relaxed tolerance for float32
         println!("✅ Replay verified: params match exactly (max diff: {max_diff:.2e})");
     } else {
         println!("⚠️  Replay divergence detected: max param diff = {max_diff:.2e}");

@@ -156,7 +156,7 @@ pub enum Commands {
 impl Cli {
     pub fn head_dim(&self) -> usize {
         assert!(
-            self.n_embd % self.n_head == 0,
+            self.n_embd.rem_euclid(self.n_head) == 0,
             "n_embd ({}) must be divisible by n_head ({})",
             self.n_embd,
             self.n_head

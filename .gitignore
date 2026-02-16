@@ -12,3 +12,15 @@ target/
 
 # MSVC Windows builds of rustc generate these, which store debugging information
 *.pdb
+
+# Project specific
+runs/
+tmp/
+input.txt
+.cargo_home/
+
+# Editors
+.vscode/
+.idea/
+.DS_Store
+**/*.DS_Store

@@ -20,13 +20,13 @@ pub fn generate(
 
         for pos_id in 0..block_size {
             let logits = model.forward(token_id, pos_id, &mut keys, &mut vals);
-            
+
             // Temperature scaling
             // logits is [Vocab] Tensor.
             // scaled = logits * (1.0 / temp)
             let scaled = logits.mul_scalar(1.0 / temperature as f32);
             let probs = scaled.softmax();
-            
+
             // Extract data to host
             let weights: Vec<f64> = probs.data().iter().map(|&x| x as f64).collect();
 

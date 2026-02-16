@@ -13,10 +13,10 @@ impl Tensor {
                 return;
             }
             visited.insert(v.id());
-            
+
             // Need to handle the Option<Context> carefully to avoid long borrow
             let parents = if let Some(ctx) = &v.inner.borrow().ctx {
-                 ctx.parents.clone()
+                ctx.parents.clone()
             } else {
                 return;
             };
@@ -28,18 +28,20 @@ impl Tensor {
         }
 
         build_topo(self, &mut visited, &mut topo);
-        
+
         // Seed output gradient with 1.0 (assuming scalar loss)
         {
             let mut grad = self.grad_mut();
             if grad.len() == 1 {
-                 grad[0] = 1.0;
+                grad[0] = 1.0;
             } else {
-                 // For non-scalar outputs (like batched loss?), usually you assume implicit sum
-                 // But typically backward() is called on scalar.
-                 // We will fill with 1.0s to be safe or panic? 
-                 // Karpathy's code fills with 1.0.
-                 for g in grad.iter_mut() { *g = 1.0; }
+                // For non-scalar outputs (like batched loss?), usually you assume implicit sum
+                // But typically backward() is called on scalar.
+                // We will fill with 1.0s to be safe or panic?
+                // Karpathy's code fills with 1.0.
+                for g in grad.iter_mut() {
+                    *g = 1.0;
+                }
             }
         }
 
@@ -51,7 +53,7 @@ impl Tensor {
             } else {
                 continue;
             };
-            
+
             // Execute the backward op
             (op)(v);
         }

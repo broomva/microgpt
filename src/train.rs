@@ -2,12 +2,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::tensor::Tensor;
 use crate::checkpoint::{self, Checkpoint};
 use crate::cli::Cli;
 use crate::metrics::MetricsLogger;
 use crate::model::Gpt;
 use crate::rng::Rng;
+use crate::tensor::Tensor;
 use crate::tokenizer::Tokenizer;
 
 // ---------------------------------------------------------------------------
@@ -51,12 +51,12 @@ impl Adam {
     pub fn step(&mut self, params: &[Tensor], step: usize, total_steps: usize) -> f32 {
         let lr_t = self.lr * (1.0 - step as f32 / total_steps as f32);
         let mut i = 0;
-        
+
         for p in params {
             // We need to access the gradient and data of the tensor.
             // But we need mutable access to data, and immutable to grad.
             // Tensor uses RefCell.
-            
+
             // Check if gradient exists
             // We need to borrow inner.
             let mut p_inner = p.inner.borrow_mut();
@@ -66,10 +66,10 @@ impl Adam {
                     let idx = i + j;
                     self.m[idx] = self.beta1 * self.m[idx] + (1.0 - self.beta1) * g;
                     self.v[idx] = self.beta2 * self.v[idx] + (1.0 - self.beta2) * g * g;
-                    
+
                     let m_hat = self.m[idx] / (1.0 - self.beta1.powi((step as i32) + 1));
                     let v_hat = self.v[idx] / (1.0 - self.beta2.powi((step as i32) + 1));
-                    
+
                     data[j] -= lr_t * m_hat / (v_hat.sqrt() + self.eps);
                 }
                 i += data.len();
@@ -107,7 +107,7 @@ fn eval_loss(
             // Standard CrossEntropy: -log(softmax(logits)[target])
             // = -log(exp(x[target]) / sum(exp(x)))
             // = -x[target] + log(sum(exp(x)))
-            
+
             // We can strictly use Tensor ops or extract data since no grad needed here.
             // Extracting data is faster.
             let logits_data = logits.data();
@@ -115,7 +115,7 @@ fn eval_loss(
             let sum_exp: f32 = logits_data.iter().map(|&x| (x - max_val).exp()).sum();
             let log_sum_exp = max_val + sum_exp.ln();
             let prob = logits_data[target_id] - log_sum_exp; // log probability
-            
+
             total_loss += -prob as f64;
             count += 1;
         }
@@ -132,6 +132,7 @@ fn eval_loss(
 // Checkpoint save helper
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn save_checkpoint(
     model: &Gpt,
     optimizer: &Adam,
@@ -152,7 +153,7 @@ fn save_checkpoint(
         n_layer: cli.n_layer,
         block_size: cli.block_size,
         vocab_size: tokenizer.vocab_size(),
-        params: model.dump_params().iter().map(|&x| x as f32).collect(), // Float cast implied? dump_params returns f64 currently
+        params: model.dump_params(),
         // Wait, I should make model.dump_params return Vec<f32>.
         adam_m: optimizer.m.clone(),
         adam_v: optimizer.v.clone(),
@@ -176,6 +177,7 @@ fn save_checkpoint(
 // Training entry point
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub fn train(
     model: &Gpt,
     train_docs: &[&str],
@@ -243,20 +245,20 @@ pub fn train(
         // Forward pass
         let (mut keys, mut vals) = model.empty_kv_cache();
         // Since we are doing graph-based AD with Tensors, we need to accumulate Loss tensor node.
-        
+
         // We will sum losses.
         // Or accumulating loss Value?
         // Tensor AD requires `backward` on a scalar Tensor.
         // We need to construct `total_loss` Tensor.
-        
-        let mut total_loss = Tensor::new(vec![0.0], vec![1]).requires_grad(true); 
+
+        let mut total_loss = Tensor::new(vec![0.0], vec![1]).requires_grad(true);
         // Zero init
-        
+
         for pos_id in 0..n {
             let token_id = tokens[pos_id];
             let target_id = tokens[pos_id + 1];
             let logits = model.forward(token_id, pos_id, &mut keys, &mut vals);
-            
+
             // Cross Entropy
             // We need `log_softmax` op? Or build it.
             // Op: `logits.log_softmax()`.
@@ -266,7 +268,7 @@ pub fn train(
             // But `softmax().log()` works for Phase 1.
             let probs = logits.softmax();
             let log_probs = probs.log(); // [Vocab] inputs to log are 0..1.
-            
+
             // Select target
             // We need `select_row` or `index`. But logits is 1D [Vocab].
             // `select_row(target_id)`? 1D tensor select_row?
@@ -274,15 +276,17 @@ pub fn train(
             // I should verify `select_row` or add `index` for 1D.
             // My `select_row` assertion: "select_row requires 2D tensor".
             // So I need to reshape logits to [1, Vocab] or add `select` op.
-            let _logits_2d = log_probs.reshape(vec![1, log_probs.shape()[0]]); 
+            let _logits_2d = log_probs.reshape(vec![1, log_probs.shape()[0]]);
             // "select_row(0)" selects row 0 of [1, V]. Returns [V].
             // I need to select element `target_id`.
             // Workaround: `reshape([V, 1])` then `select_row(target_id)`.
-            let target_val = log_probs.reshape(vec![log_probs.shape()[0], 1]).select_row(target_id); // [1]
-            
+            let target_val = log_probs
+                .reshape(vec![log_probs.shape()[0], 1])
+                .select_row(target_id); // [1]
+
             // Loss = -target_val
             let loss_term = target_val.mul_scalar(-1.0);
-            
+
             // Accumulate
             // `total_loss = total_loss + loss_term`.
             // Note: `total_loss` shape [1]. `loss_term` shape [1].
@@ -291,7 +295,7 @@ pub fn train(
 
         // Mean loss
         total_loss = total_loss.mul_scalar(1.0 / n as f32);
-        
+
         // Backward
         model.layers.iter().for_each(|l| {
             l.attn_wq.zero_grad();

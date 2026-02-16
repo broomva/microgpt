@@ -100,8 +100,8 @@ impl Checkpoint {
         }
         let version = read_u32(&mut r)?;
         if version != VERSION {
-             // For Phase 1 we could handle legacy f64 checkouts by reading as f64 and casting?
-             // But simpler to just fail since dev environment.
+            // For Phase 1 we could handle legacy f64 checkouts by reading as f64 and casting?
+            // But simpler to just fail since dev environment.
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("Unsupported checkpoint version: {version} (expected {VERSION})"),
@@ -148,8 +148,8 @@ impl Checkpoint {
             patience_counter,
         })
     }
-    
-     /// Pretty-print checkpoint metadata (for the `inspect` command).
+
+    /// Pretty-print checkpoint metadata (for the `inspect` command).
     pub fn describe(&self) {
         println!("── microgpt checkpoint ──");
         println!("  step:           {} / {}", self.step, self.total_steps);
